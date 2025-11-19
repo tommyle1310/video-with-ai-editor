@@ -12,21 +12,138 @@ import {
   Image as ImageIcon,
   Video as VideoIcon,
   Music,
-  FileText
+  FileText,
+  SkipBack,
+  SkipForward,
+  RotateCcw,
+  RotateCw
 } from "lucide-react";
 import { ClipItem } from "@/app/editor/page";
-import { useState, useRef } from "react";
+import { useState, useRef, useEffect } from "react";
 
 interface PreviewPlayerProps {
   file: ClipItem | null;
+  clips: ClipItem[];
+  onNext: () => void;
+  onPrevious: () => void;
 }
 
-export default function PreviewPlayer({ file }: PreviewPlayerProps) {
+export default function PreviewPlayer({ file, clips, onNext, onPrevious }: PreviewPlayerProps) {
   const [isPlaying, setIsPlaying] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const [volume, setVolume] = useState(1);
+  const [currentTime, setCurrentTime] = useState(0);
+  const [duration, setDuration] = useState(0);
+  const [playbackRate, setPlaybackRate] = useState(1);
   const videoRef = useRef<HTMLVideoElement>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
+
+  // Update playback time and duration from media element
+  useEffect(() => {
+    // Reset state when switching files
+    setIsPlaying(false);
+    setCurrentTime(0);
+    setDuration(0);
+
+    const updateTime = () => {
+      if (videoRef.current) {
+        setCurrentTime(videoRef.current.currentTime);
+        setDuration(videoRef.current.duration || 0);
+      } else if (audioRef.current) {
+        setCurrentTime(audioRef.current.currentTime);
+        setDuration(audioRef.current.duration || 0);
+      }
+    };
+
+    const handleEnded = () => {
+      setIsPlaying(false);
+      // Auto play next item if available
+      if (clips.length > 1) {
+        onNext();
+      }
+    };
+
+    const video = videoRef.current;
+    const audio = audioRef.current;
+
+    if (video) {
+      video.addEventListener('timeupdate', updateTime);
+      video.addEventListener('loadedmetadata', updateTime);
+      video.addEventListener('ended', handleEnded);
+    }
+    if (audio) {
+      audio.addEventListener('timeupdate', updateTime);
+      audio.addEventListener('loadedmetadata', updateTime);
+      audio.addEventListener('ended', handleEnded);
+    }
+
+    return () => {
+      if (video) {
+        video.removeEventListener('timeupdate', updateTime);
+        video.removeEventListener('loadedmetadata', updateTime);
+        video.removeEventListener('ended', handleEnded);
+      }
+      if (audio) {
+        audio.removeEventListener('timeupdate', updateTime);
+        audio.removeEventListener('loadedmetadata', updateTime);
+        audio.removeEventListener('ended', handleEnded);
+      }
+    };
+  }, [file, clips.length, onNext]);
+
+  const formatTime = (time: number) => {
+    const minutes = Math.floor(time / 60);
+    const seconds = Math.floor(time % 60);
+    return `${minutes}:${seconds.toString().padStart(2, '0')}`;
+  };
+
+  const handleSeek = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const newTime = parseFloat(e.target.value);
+    setCurrentTime(newTime);
+    
+    if (videoRef.current) {
+      videoRef.current.currentTime = newTime;
+    } else if (audioRef.current) {
+      audioRef.current.currentTime = newTime;
+    }
+  };
+
+  const seekBackward = () => {
+    const newTime = Math.max(0, currentTime - 10);
+    setCurrentTime(newTime);
+    
+    if (videoRef.current) {
+      videoRef.current.currentTime = newTime;
+    } else if (audioRef.current) {
+      audioRef.current.currentTime = newTime;
+    }
+  };
+
+  const seekForward = () => {
+    const newTime = Math.min(duration, currentTime + 10);
+    setCurrentTime(newTime);
+    
+    if (videoRef.current) {
+      videoRef.current.currentTime = newTime;
+    } else if (audioRef.current) {
+      audioRef.current.currentTime = newTime;
+    }
+  };
+
+  const changePlaybackRate = () => {
+    const rates = [0.5, 0.75, 1, 1.25, 1.5, 2];
+    const currentIndex = rates.indexOf(playbackRate);
+    const nextIndex = (currentIndex + 1) % rates.length;
+    const newRate = rates[nextIndex];
+    
+    setPlaybackRate(newRate);
+    
+    if (videoRef.current) {
+      videoRef.current.playbackRate = newRate;
+    } else if (audioRef.current) {
+      audioRef.current.playbackRate = newRate;
+    }
+  };
 
   const togglePlayPause = () => {
     if (file?.type.startsWith('video/') && videoRef.current) {
@@ -110,8 +227,48 @@ export default function PreviewPlayer({ file }: PreviewPlayerProps) {
             </div>
           </div>
           
-          {/* 视频控制栏 */}
-          <div className="flex items-center gap-4">
+          {/* Progress bar */}
+          <div className="space-y-2">
+            <div className="flex items-center gap-2">
+              <span className="text-xs text-muted-foreground">{formatTime(currentTime)}</span>
+              <input
+                type="range"
+                min="0"
+                max={duration || 0}
+                step="0.1"
+                value={currentTime}
+                onChange={handleSeek}
+                className="flex-1 h-2 bg-muted rounded-lg appearance-none cursor-pointer"
+                style={{
+                  background: `linear-gradient(to right, hsl(var(--primary)) ${(duration ? (currentTime / duration) : 0) * 100}%, hsl(var(--muted)) ${(duration ? (currentTime / duration) : 0) * 100}%)`
+                }}
+              />
+              <span className="text-xs text-muted-foreground">{formatTime(duration)}</span>
+            </div>
+          </div>
+
+          {/* Video controls */}
+          <div className="flex items-center gap-2">
+            {/* Previous/Next clip */}
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={onPrevious}
+              disabled={clips.length <= 1}
+              title="Previous video"
+            >
+              <SkipBack className="w-4 h-4" />
+            </Button>
+            
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={seekBackward}
+              title="Seek backward 10s"
+            >
+              <RotateCcw className="w-4 h-4" />
+            </Button>
+            
             <Button
               variant="outline"
               size="sm"
@@ -123,12 +280,42 @@ export default function PreviewPlayer({ file }: PreviewPlayerProps) {
             <Button
               variant="outline"
               size="sm"
+              onClick={seekForward}
+              title="Seek forward 10s"
+            >
+              <RotateCw className="w-4 h-4" />
+            </Button>
+            
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={onNext}
+              disabled={clips.length <= 1}
+              title="Next video"
+            >
+              <SkipForward className="w-4 h-4" />
+            </Button>
+            
+            <div className="flex-1" />
+            
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={changePlaybackRate}
+              title={`Playback rate: ${playbackRate}x`}
+            >
+              {playbackRate}x
+            </Button>
+            
+            <Button
+              variant="outline"
+              size="sm"
               onClick={toggleMute}
             >
               {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
             </Button>
             
-            <div className="flex items-center gap-2 flex-1">
+            <div className="flex items-center gap-2 w-24">
               <Volume2 className="w-4 h-4" />
               <input
                 type="range"
@@ -166,8 +353,47 @@ export default function PreviewPlayer({ file }: PreviewPlayerProps) {
             </div>
           </div>
           
-          {/* 音频控制栏 */}
-          <div className="flex items-center gap-4">
+          {/* Progress bar */}
+          <div className="space-y-2">
+            <div className="flex items-center gap-2">
+              <span className="text-xs text-muted-foreground">{formatTime(currentTime)}</span>
+              <input
+                type="range"
+                min="0"
+                max={duration || 0}
+                step="0.1"
+                value={currentTime}
+                onChange={handleSeek}
+                className="flex-1 h-2 bg-muted rounded-lg appearance-none cursor-pointer"
+                style={{
+                  background: `linear-gradient(to right, hsl(var(--primary)) ${(duration ? (currentTime / duration) : 0) * 100}%, hsl(var(--muted)) ${(duration ? (currentTime / duration) : 0) * 100}%)`
+                }}
+              />
+              <span className="text-xs text-muted-foreground">{formatTime(duration)}</span>
+            </div>
+          </div>
+
+          {/* Audio controls */}
+          <div className="flex items-center gap-2">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={onPrevious}
+              disabled={clips.length <= 1}
+              title="Previous audio"
+            >
+              <SkipBack className="w-4 h-4" />
+            </Button>
+            
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={seekBackward}
+              title="Seek backward 10s"
+            >
+              <RotateCcw className="w-4 h-4" />
+            </Button>
+            
             <Button
               variant="outline"
               size="sm"
@@ -179,12 +405,42 @@ export default function PreviewPlayer({ file }: PreviewPlayerProps) {
             <Button
               variant="outline"
               size="sm"
+              onClick={seekForward}
+              title="Seek forward 10s"
+            >
+              <RotateCw className="w-4 h-4" />
+            </Button>
+            
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={onNext}
+              disabled={clips.length <= 1}
+              title="Next audio"
+            >
+              <SkipForward className="w-4 h-4" />
+            </Button>
+            
+            <div className="flex-1" />
+            
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={changePlaybackRate}
+              title={`Playback rate: ${playbackRate}x`}
+            >
+              {playbackRate}x
+            </Button>
+            
+            <Button
+              variant="outline"
+              size="sm"
               onClick={toggleMute}
             >
               {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
             </Button>
             
-            <div className="flex items-center gap-2 flex-1">
+            <div className="flex items-center gap-2 w-24">
               <Volume2 className="w-4 h-4" />
               <input
                 type="range"

@@ -40,8 +40,8 @@ export default function UploadPanel({ onUpload }: UploadPanelProps) {
     <Card className="w-full">
       <CardContent className="p-6">
         <div className="space-y-4">
-          <div className="text-center">
-            <h3 className="text-lg font-semibold mb-2">📤 Upload Files</h3>
+          <div className="">
+            <h3 className="text-lg font-semibold mb-2">Upload Files</h3>
             <p className="text-sm text-muted-foreground mb-4">
               Select individual files or entire folders to upload
             </p>
@@ -92,9 +92,7 @@ export default function UploadPanel({ onUpload }: UploadPanelProps) {
           {/* 拖拽区域 */}
           <div className="border-2 border-dashed border-muted-foreground/25 rounded-lg p-8 text-center hover:border-muted-foreground/50 transition-colors">
             <Upload className="w-8 h-8 mx-auto mb-2 text-muted-foreground" />
-            <p className="text-sm text-muted-foreground">
-              Or drag files here
-            </p>
+            <p className="text-sm text-muted-foreground">Or drag files here</p>
             <p className="text-xs text-muted-foreground mt-1">
               Supports video, audio, image and text files
             </p>

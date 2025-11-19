@@ -1,58 +1,183 @@
 "use client";
 
-import { useState } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { 
-  Video, 
-  Music, 
-  Image, 
-  FileText, 
-  Trash2, 
-  Play,
-  GripVertical
-} from "lucide-react";
-import { ClipItem } from "@/app/editor/page";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuTrigger,
+} from "@/components/ui/context-menu";
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Slider } from "@/components/ui/slider";
+import { Video, Music, Image, FileText, Clock, Play } from "lucide-react";
+
+export interface ClipItem {
+  id: string;
+  name: string;
+  type: string;
+  url?: string;
+  duration?: number;
+}
 
 interface TimelineEditorProps {
   clips: ClipItem[];
-  onReorder: (from: number, to: number) => void;
-  onSelect: (clip: ClipItem) => void;
+  onReorder?: (from: number, to: number) => void;
+  onSelect?: (clip: ClipItem) => void;
+  onRemove?: (index: number) => void;
+  onDurationChange?: (index: number, duration: number) => void; // new
+  currentTime?: number;
+  onTimeChange?: (time: number) => void;
 }
 
-export default function TimelineEditor({ clips, onReorder, onSelect }: TimelineEditorProps) {
+export default function TimelineEditor({
+  clips,
+  onReorder,
+  onDurationChange,
+  onSelect,
+  onRemove,
+  currentTime = 0,
+  onTimeChange,
+}: TimelineEditorProps) {
   const [draggedIndex, setDraggedIndex] = useState<number | null>(null);
   const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
+  const [thumbnails, setThumbnails] = useState<{ [key: string]: string }>({});
+  const [zoomLevel, setZoomLevel] = useState(1);
+  const [isDragging, setIsDragging] = useState(false);
+  const videoRefs = useRef<{ [key: string]: HTMLVideoElement }>({});
+  const timelineRef = useRef<HTMLDivElement>(null);
+  const [openDialog, setOpenDialog] = useState(false);
+  const [currentClipIndex, setCurrentClipIndex] = useState<number | null>(null);
+  const [tempDuration, setTempDuration] = useState<number>(0);
+  // At the top of TimelineEditor
+  const [holdingClips, setHoldingClips] = useState<{
+    [clipId: string]: boolean;
+  }>({});
+
+  const [localClips, setLocalClips] = useState(clips);
+
+  useEffect(() => {
+    setLocalClips(clips);
+  }, [clips]);
+
+  const adjustClipDuration = (index: number, newDuration: number) => {
+    setLocalClips((prev) =>
+      prev.map((clip, i) =>
+        i === index ? { ...clip, duration: Math.max(1, newDuration) } : clip
+      )
+    );
+  };
+
+  // Generate a thumbnail image for a video element
+  const generateThumbnail = (
+    videoElement: HTMLVideoElement,
+    clipId: string
+  ) => {
+    const canvas = document.createElement("canvas");
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    canvas.width = 120;
+    canvas.height = 68;
+
+    ctx.drawImage(videoElement, 0, 0, canvas.width, canvas.height);
+    const thumbnail = canvas.toDataURL("image/jpeg", 0.8);
+    setThumbnails((prev) => ({ ...prev, [clipId]: thumbnail }));
+  };
+
+  // Generate thumbnails for videos
+  useEffect(() => {
+    localClips.forEach((clip) => {
+      if (clip.type.startsWith("video/") && clip.url && !thumbnails[clip.id]) {
+        const video = document.createElement("video");
+        video.src = clip.url;
+        video.crossOrigin = "anonymous";
+        video.currentTime = 1; // grab frame at ~1s
+
+        video.addEventListener("loadeddata", () => {
+          generateThumbnail(video, clip.id);
+        });
+
+        videoRefs.current[clip.id] = video;
+      }
+    });
+  }, [localClips, thumbnails]);
+
+  const formatTime = (seconds: number) => {
+    const minutes = Math.floor(seconds / 60);
+    const secs = Math.floor(seconds % 60);
+    return `${minutes}:${secs.toString().padStart(2, "0")}`;
+  };
+
+  const getClipDuration = (clip: ClipItem) => {
+    if (clip.type.startsWith("image/")) return 5;
+    return clip.duration ?? 1;
+  };
+
+  const getTotalDuration = () => {
+    return localClips.reduce((total, clip) => total + getClipDuration(clip), 0);
+  };
+
+  const getClipProportionalWidth = (clip: ClipItem) => {
+    const duration = getClipDuration(clip);
+    const pxPerSecond = 4;
+    return duration * pxPerSecond * zoomLevel;
+  };
+
+  const getTimelinePixelWidth = () => {
+    const totalDuration = getTotalDuration();
+    const pxPerSecond = 4;
+    return totalDuration * pxPerSecond * zoomLevel;
+  };
+
+  const getPlayheadPosition = () => {
+    const pxPerSecond = 4;
+    return currentTime * pxPerSecond * zoomLevel;
+  };
 
   const getClipIcon = (type: string) => {
-    if (type.startsWith('video/')) return <Video className="w-4 h-4 text-blue-500" />;
-    if (type.startsWith('audio/')) return <Music className="w-4 h-4 text-green-500" />;
-    if (type.startsWith('image/')) return <Image className="w-4 h-4 text-purple-500" />;
-    if (type.includes('text') || type.includes('json') || type.includes('md')) return <FileText className="w-4 h-4 text-orange-500" />;
+    if (type.startsWith("video/"))
+      return <Video className="w-4 h-4 text-blue-500" />;
+    if (type.startsWith("audio/"))
+      return <Music className="w-4 h-4 text-green-500" />;
+    if (type.startsWith("image/"))
+      return <Image className="w-4 h-4 text-purple-500" />;
+    if (type.includes("text") || type.includes("json") || type.includes("md"))
+      return <FileText className="w-4 h-4 text-orange-500" />;
     return <FileText className="w-4 h-4 text-gray-500" />;
   };
 
   const handleDragStart = (e: React.DragEvent, index: number) => {
     setDraggedIndex(index);
-    e.dataTransfer.effectAllowed = 'move';
-    e.dataTransfer.setData('text/html', e.currentTarget.outerHTML);
+    e.dataTransfer.effectAllowed = "move";
+    e.dataTransfer.setData("text/html", e.currentTarget.outerHTML);
   };
 
   const handleDragOver = (e: React.DragEvent, index: number) => {
     e.preventDefault();
-    e.dataTransfer.dropEffect = 'move';
+    e.dataTransfer.dropEffect = "move";
     setDragOverIndex(index);
   };
 
-  const handleDragLeave = () => {
-    setDragOverIndex(null);
-  };
+  const handleDragLeave = () => setDragOverIndex(null);
 
   const handleDrop = (e: React.DragEvent, dropIndex: number) => {
     e.preventDefault();
     if (draggedIndex !== null && draggedIndex !== dropIndex) {
-      onReorder(draggedIndex, dropIndex);
+      const reordered = [...localClips];
+      const [removed] = reordered.splice(draggedIndex, 1);
+      reordered.splice(dropIndex, 0, removed);
+      setLocalClips(reordered);
+      onReorder && onReorder(draggedIndex, dropIndex);
     }
     setDraggedIndex(null);
     setDragOverIndex(null);
@@ -63,91 +188,327 @@ export default function TimelineEditor({ clips, onReorder, onSelect }: TimelineE
     setDragOverIndex(null);
   };
 
-  const removeClip = (index: number) => {
-    // 这里可以添加删除逻辑，或者通过props传递删除函数
-    console.log('Remove clip at index:', index);
+  const handlePlayheadClick = (e: React.MouseEvent) => {
+    if (!timelineRef.current || !onTimeChange) return;
+    const rect = timelineRef.current.getBoundingClientRect();
+    const x = e.clientX - rect.left + (timelineRef.current.scrollLeft || 0);
+    const totalWidth = localClips.reduce(
+      (total, clip) => total + getClipProportionalWidth(clip),
+      0
+    );
+    const timeRatio = Math.max(0, Math.min(1, x / totalWidth));
+    const newTime = timeRatio * getTotalDuration();
+    onTimeChange(newTime);
   };
 
+  const handlePlayheadMouseDown = (e: React.MouseEvent) => {
+    e.preventDefault();
+    setIsDragging(true);
+
+    const handleMouseMove = (e: MouseEvent) => {
+      if (timelineRef.current && onTimeChange) {
+        const rect = timelineRef.current.getBoundingClientRect();
+        const x = e.clientX - rect.left + (timelineRef.current.scrollLeft || 0);
+        const totalWidth = localClips.reduce(
+          (total, clip) => total + getClipProportionalWidth(clip),
+          0
+        );
+        const timeRatio = Math.max(0, Math.min(1, x / totalWidth));
+        const newTime = timeRatio * getTotalDuration();
+        onTimeChange(newTime);
+      }
+    };
+
+    const handleMouseUp = () => {
+      setIsDragging(false);
+      document.removeEventListener("mousemove", handleMouseMove);
+      document.removeEventListener("mouseup", handleMouseUp);
+    };
+
+    document.addEventListener("mousemove", handleMouseMove);
+    document.addEventListener("mouseup", handleMouseUp);
+  };
+
+  const CLIP_OFFSET_PX = "44px";
+
   return (
-    <Card>
-      <CardHeader className="pb-3">
-        <CardTitle className="text-base flex items-center justify-between">
-          <span>Timeline Sequence</span>
-          <span className="text-sm text-muted-foreground font-normal">
-            {clips.length} clips
-          </span>
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="p-0">
-        <ScrollArea className="h-32 px-4">
-          {clips.length === 0 ? (
-            <div className="text-center py-8 text-muted-foreground">
-              <Play className="w-8 h-8 mx-auto mb-2 opacity-50" />
-              <p className="text-sm">Timeline is empty</p>
-              <p className="text-xs">Add clips from file browser</p>
+    <>
+      <Card className="h-full max-h-[500px] flex flex-col">
+        <CardHeader className="pb-3 shrink-0">
+          <div className="flex items-center justify-between">
+            <CardTitle className="text-base">Timeline Sequence</CardTitle>
+            <div className="flex items-center gap-4">
+              <span className="text-sm text-muted-foreground">
+                {localClips.length} clips
+              </span>
+              <div className="flex items-center gap-2">
+                <span className="text-xs text-muted-foreground">Zoom:</span>
+                <input
+                  type="range"
+                  min="0.1"
+                  max="3"
+                  step="0.1"
+                  value={zoomLevel}
+                  onChange={(e) => setZoomLevel(parseFloat(e.target.value))}
+                  className="w-20"
+                />
+                <span className="text-xs text-muted-foreground w-8">
+                  {zoomLevel.toFixed(1)}x
+                </span>
+              </div>
             </div>
-          ) : (
-            <div className="flex gap-2 py-2 min-h-24">
-              {clips.map((clip, index) => (
+          </div>
+        </CardHeader>
+
+        <CardContent className="p-0 flex-1 overflow-hidden">
+          <ScrollArea className="h-full px-4 overflow-x-auto">
+            {localClips.length === 0 ? (
+              <div className="text-center py-8 text-muted-foreground min-w-full">
+                <Play className="w-8 h-8 mx-auto mb-2 opacity-50" />
+                <p className="text-sm">Timeline is empty</p>
+                <p className="text-xs">Add clips from file browser</p>
+              </div>
+            ) : (
+              <div className="space-y-4 min-w-max">
+                {/* Time ruler */}
                 <div
-                  key={clip.id}
-                  draggable
-                  onDragStart={(e) => handleDragStart(e, index)}
-                  onDragOver={(e) => handleDragOver(e, index)}
-                  onDragLeave={handleDragLeave}
-                  onDrop={(e) => handleDrop(e, index)}
-                  onDragEnd={handleDragEnd}
-                  className={`
-                    relative flex items-center gap-2 p-3 rounded-lg border-2 border-dashed cursor-move
-                    transition-all duration-200 min-w-32 max-w-48
-                    ${draggedIndex === index 
-                      ? 'opacity-50 scale-95' 
-                      : dragOverIndex === index 
-                        ? 'border-primary bg-primary/5' 
-                        : 'border-muted hover:border-primary/50 hover:bg-muted/50'
-                    }
-                  `}
-                  onClick={() => onSelect(clip)}
+                  className="relative"
+                  ref={timelineRef}
+                  onClick={handlePlayheadClick}
                 >
-                  {/* 拖拽手柄 */}
-                  <GripVertical className="w-3 h-3 text-muted-foreground" />
-                  
-                  {/* 文件图标 */}
-                  {getClipIcon(clip.type)}
-                  
-                  {/* 文件信息 */}
-                  <div className="flex-1 min-w-0">
-                    <div className="text-sm font-medium truncate" title={clip.name}>
-                      {clip.name}
-                    </div>
-                    <div className="text-xs text-muted-foreground">
-                      {clip.type.split('/')[0]}
+                  <div className="flex items-center gap-2 px-2 py-1 bg-muted/50 rounded">
+                    <Clock className="w-4 h-4 text-muted-foreground" />
+                    <div
+                      className="flex text-xs text-muted-foreground relative select-none"
+                      style={{ width: `${getTimelinePixelWidth()}px` }}
+                    >
+                      {Array.from(
+                        { length: Math.ceil(getTotalDuration() / 10) + 1 },
+                        (_, i) => {
+                          const time = i * 10;
+                          const pxPerSecond = 4;
+                          const position = time * pxPerSecond * zoomLevel;
+                          return (
+                            <div
+                              key={i}
+                              className="absolute"
+                              style={{ left: `${position}px` }}
+                            >
+                              <div className="flex flex-col items-center">
+                                <span
+                                  className="font-mono"
+                                  style={{
+                                    fontSize: `${Math.max(
+                                      10,
+                                      12 * zoomLevel
+                                    )}px`,
+                                  }}
+                                >
+                                  {formatTime(time)}
+                                </span>
+                                <div className="w-px h-2 bg-muted-foreground/30"></div>
+                              </div>
+                            </div>
+                          );
+                        }
+                      )}
                     </div>
                   </div>
-                  
-                  {/* 删除按钮 */}
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      removeClip(index);
-                    }}
-                    className="h-6 w-6 p-0 opacity-0 group-hover:opacity-100 transition-opacity"
-                  >
-                    <Trash2 className="w-3 h-3" />
-                  </Button>
-                  
-                  {/* 序号 */}
-                  <div className="absolute -top-1 -left-1 w-5 h-5 bg-primary text-primary-foreground text-xs rounded-full flex items-center justify-center font-bold">
-                    {index + 1}
-                  </div>
+
+                  {onTimeChange && (
+                    <div
+                      className="absolute top-0 bottom-0 w-0.5 bg-red-500 cursor-col-resize z-10 hover:bg-red-600"
+                      style={{ left: `${getPlayheadPosition()}px` }}
+                      onMouseDown={handlePlayheadMouseDown}
+                    >
+                      <div className="absolute -top-1 -left-1 w-2 h-2 bg-red-500 rounded-full hover:bg-red-600"></div>
+                    </div>
+                  )}
                 </div>
-              ))}
-            </div>
-          )}
-        </ScrollArea>
-      </CardContent>
-    </Card>
+
+                {/* Thumbnails */}
+                <div
+                  className="flex py-1"
+                  style={{
+                    marginLeft: CLIP_OFFSET_PX,
+                    width: `${localClips.reduce(
+                      (total, clip) => total + getClipProportionalWidth(clip),
+                      0
+                    )}px`,
+                  }}
+                >
+                  {localClips.map((clip, index) => (
+                    <div
+                      key={`thumb-${clip.id}`}
+                      className="shrink-0 h-18 border rounded"
+                      style={{
+                        width: `${getClipProportionalWidth(clip)}px`,
+                        marginLeft: index > 0 ? "2px" : "0",
+                      }}
+                    >
+                      {clip.type.startsWith("video/") && thumbnails[clip.id] ? (
+                        <img
+                          src={thumbnails[clip.id]}
+                          alt={clip.name}
+                          className="w-full h-full object-cover rounded"
+                        />
+                      ) : (
+                        <div className="w-full h-full bg-muted rounded flex items-center justify-center">
+                          {getClipIcon(clip.type)}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+
+                {/* Clips with ContextMenu */}
+                <div
+                  className="flex py-2 min-h-24"
+                  style={{
+                    marginLeft: CLIP_OFFSET_PX,
+                    width: `${localClips.reduce(
+                      (total, clip) => total + getClipProportionalWidth(clip),
+                      0
+                    )}px`,
+                  }}
+                >
+                  {localClips.map((clip, index) => {
+                    const isHolding = !!holdingClips[clip.id];
+
+                    return (
+                      <ContextMenu
+                        key={clip.id}
+                        onOpenChange={(open) => {
+                          if (!open) {
+                            setHoldingClips((prev) => ({
+                              ...prev,
+                              [clip.id]: false,
+                            }));
+                          }
+                        }}
+                      >
+                        <ContextMenuTrigger asChild>
+                          <div
+                            className={`shrink-0 h-18 border rounded flex items-center justify-center relative ${
+                              dragOverIndex === index ? "opacity-50" : ""
+                            } ${isHolding ? "bg-gray-300/50" : ""}`}
+                            style={{
+                              width: `${getClipProportionalWidth(clip)}px`,
+                              marginLeft: index > 0 ? "2px" : "0",
+                            }}
+                            draggable
+                            onDragStart={(e) => handleDragStart(e, index)}
+                            onDragOver={(e) => handleDragOver(e, index)}
+                            onDragLeave={handleDragLeave}
+                            onDrop={(e) => handleDrop(e, index)}
+                            onDragEnd={handleDragEnd}
+                            onContextMenu={(e) => e.preventDefault()}
+                            onTouchStart={(e) => {
+                              setHoldingClips((prev) => ({
+                                ...prev,
+                                [clip.id]: true,
+                              }));
+                              const el = e.currentTarget;
+                              const timer = setTimeout(() => {
+                                el.dispatchEvent(
+                                  new MouseEvent("contextmenu", {
+                                    bubbles: true,
+                                  })
+                                );
+                              }, 1000);
+                              (el as any)._longPressTimer = timer;
+                            }}
+                            onTouchEnd={(e) => {
+                              const el = e.currentTarget;
+                              clearTimeout((el as any)._longPressTimer);
+                              setHoldingClips((prev) => ({
+                                ...prev,
+                                [clip.id]: false,
+                              }));
+                            }}
+                            onTouchMove={(e) => {
+                              const el = e.currentTarget;
+                              clearTimeout((el as any)._longPressTimer);
+                              setHoldingClips((prev) => ({
+                                ...prev,
+                                [clip.id]: false,
+                              }));
+                            }}
+                          >
+                            <div className="w-full h-full flex items-center justify-center px-1 text-sm truncate">
+                              {clip.name}
+                            </div>
+                          </div>
+                        </ContextMenuTrigger>
+
+                        <ContextMenuContent>
+                          <ContextMenuItem
+                            onClick={() => {
+                              onRemove && onRemove(index);
+                              setLocalClips((prev) =>
+                                prev.filter((_, i) => i !== index)
+                              );
+                            }}
+                          >
+                            Delete
+                          </ContextMenuItem>
+                          <ContextMenuItem
+                            onSelect={() => {
+                              setCurrentClipIndex(index);
+                              setTempDuration(getClipDuration(clip));
+                              setOpenDialog(true);
+                            }}
+                          >
+                            Adjust Duration
+                          </ContextMenuItem>
+                        </ContextMenuContent>
+                      </ContextMenu>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </ScrollArea>
+        </CardContent>
+      </Card>
+
+      <Dialog open={openDialog} onOpenChange={setOpenDialog}>
+        <DialogContent className="max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Adjust Duration</DialogTitle>
+          </DialogHeader>
+          <div className="flex flex-col gap-4 py-4">
+            <Input
+              type="number"
+              value={tempDuration}
+              min={1}
+              max={60}
+              onChange={(e) => setTempDuration(Number(e.target.value))}
+            />
+            <Slider
+              value={[tempDuration]}
+              min={1}
+              max={60}
+              step={1}
+              onValueChange={(val) => setTempDuration(val[0])}
+            />
+          </div>
+          <DialogFooter>
+            <Button
+              onClick={() => {
+                if (currentClipIndex !== null) {
+                  adjustClipDuration(currentClipIndex, tempDuration);
+                  onDurationChange &&
+                    onDurationChange(currentClipIndex, tempDuration); // notify parent
+                }
+                setOpenDialog(false);
+              }}
+            >
+              Save
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }
