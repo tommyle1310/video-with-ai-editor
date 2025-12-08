@@ -182,9 +182,14 @@ export default function EditorPage() {
               />
             </div>
           </div>
-          <div className="shrink-0">
+          <div className="shrink-0 hidden lg:block">
             <AIProcessButton sequence={clips} />
           </div>
+        </div>
+
+        {/* Mobile FAB */}
+        <div className="lg:hidden">
+          <AIProcessButton sequence={clips} />
         </div>
 
         <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">

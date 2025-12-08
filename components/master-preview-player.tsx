@@ -97,7 +97,7 @@ export default function MasterPreviewPlayer({
 
   // 2. Sync play/pause state of the media elements
   useEffect(() => {
-    if (!currentClip.clip) return; // FIX 2: Null check
+    if (!currentClip.clip) return;
 
     const media = currentClip.clip.type.startsWith("video/")
       ? videoRef.current
@@ -105,7 +105,6 @@ export default function MasterPreviewPlayer({
 
     if (media) {
       if (isPlaying) {
-        // Use .catch to prevent unhandled promise rejection in case play() fails
         media.play().catch((e) => {
           // console.log("Media play failed (user interaction required):", e);
         });
@@ -115,33 +114,90 @@ export default function MasterPreviewPlayer({
     }
   }, [isPlaying, currentClip.index, currentClip.clip?.url]);
 
-  // 3. Sync media element currentTime and playbackRate (COMBINED & CLEANED UP)
-  // NOTE: One of the original useEffects has been removed as it was redundant.
+  // Handle looping for extended clips
   useEffect(() => {
-    if (!currentClip.clip) return; // FIX 2: Null check
+    if (!currentClip.clip) return;
+    
+    const media = currentClip.clip.type.startsWith("video/")
+      ? videoRef.current
+      : audioRef.current;
+
+    if (!media) return;
+
+    const handleTimeUpdate = () => {
+      if (!isPlaying) return;
+      
+      const mediaDuration = media.duration && isFinite(media.duration) ? media.duration : 0;
+      const clipDuration = currentClip.clip.duration ?? mediaDuration;
+      
+      // If clip has extended duration and media reaches its end, loop it
+      if (mediaDuration > 0 && clipDuration > mediaDuration) {
+        if (media.currentTime >= mediaDuration - 0.1) {
+          const relative = currentTime - clipStartTime;
+          if (relative < clipDuration) {
+            media.currentTime = 0;
+          }
+        }
+      }
+    };
+
+    media.addEventListener('timeupdate', handleTimeUpdate);
+    return () => {
+      media.removeEventListener('timeupdate', handleTimeUpdate);
+    };
+  }, [isPlaying, currentClip.clip, currentClip.clip?.duration, clipStartTime, currentTime]);
+
+  // 3. Sync media element ONLY when clip changes or when manually seeking (not during playback)
+  const lastSyncTimeRef = useRef<number>(0);
+  
+  useEffect(() => {
+    if (!currentClip.clip) return;
+
+    const media = currentClip.clip.type.startsWith("video/")
+      ? videoRef.current
+      : audioRef.current;
+
+    if (media) {
+      // Sync playback rate
+      if (media.playbackRate !== playbackRate) {
+        media.playbackRate = playbackRate;
+      }
+    }
+  }, [playbackRate, currentClip.clip?.url]);
+
+  // Separate effect for seeking - only when clip changes or manual seek (large time jump)
+  useEffect(() => {
+    if (!currentClip.clip) return;
+    if (isPlaying && Math.abs(currentTime - lastSyncTimeRef.current) < 1) {
+      // Don't interrupt smooth playback with small time changes
+      return;
+    }
 
     const relative = Math.max(0, currentTime - clipStartTime);
     const media = currentClip.clip.type.startsWith("video/")
       ? videoRef.current
       : audioRef.current;
 
-    if (media) {
-      // Only seek if the difference is significant to avoid flickering/glitch
-      if (Math.abs((media.currentTime || 0) - relative) > 0.25) {
-        media.currentTime = relative;
+    if (media && media.readyState >= 2) { // HAVE_CURRENT_DATA
+      const mediaDuration =
+        media.duration && isFinite(media.duration) ? media.duration : 0;
+
+      let targetTime = relative;
+      if (mediaDuration > 0 && relative >= mediaDuration) {
+        targetTime = relative % mediaDuration;
       }
 
-      // Sync playback rate on load/time change
-      if (media.playbackRate !== playbackRate) {
-        media.playbackRate = playbackRate;
+      // Only seek if difference is significant
+      const timeDiff = Math.abs((media.currentTime || 0) - targetTime);
+      if (timeDiff > 0.5) {
+        media.currentTime = targetTime;
+        lastSyncTimeRef.current = currentTime;
       }
     }
   }, [
-    currentTime,
-    clipStartTime,
     currentClipIndex,
-    playbackRate,
     currentClip.clip?.url,
+    clipStartTime,
   ]);
 
   // 4. Advance global timeline time using requestAnimationFrame while playing
@@ -270,16 +326,16 @@ export default function MasterPreviewPlayer({
       return (
         <div className="space-y-4">
           <div className="relative">
-              <video
-              // Use key to force remount/reload when the clip URL changes for clean transition
+            <video
               key={currentClip.clip.url}
               ref={videoRef}
               src={currentClip.clip.url}
               className="w-full rounded-lg"
-              // Use empty handlers to let state/useEffect control playback
               onPlay={() => {}}
               onPause={() => {}}
-              onEnded={() => setIsPlaying(false)}
+              onEnded={() => {
+                // Video ended naturally - let the RAF loop handle progression
+              }}
               muted={isMuted}
             />
             <div
@@ -308,13 +364,15 @@ export default function MasterPreviewPlayer({
       return (
         <div className="space-y-4">
           <div className="flex items-center justify-center h-32 bg-muted rounded-lg">
-              <audio
+            <audio
               key={currentClip.clip.url}
               ref={audioRef}
               src={currentClip.clip.url}
               onPlay={() => {}}
               onPause={() => {}}
-              onEnded={() => setIsPlaying(false)}
+              onEnded={() => {
+                // Audio ended naturally - let the RAF loop handle progression
+              }}
               muted={isMuted}
             />
             <div className="text-center">
@@ -337,7 +395,39 @@ export default function MasterPreviewPlayer({
       );
     }
 
-    // --- Unsupported/Image Clip ---
+    // --- Image Clip ---
+    if (currentClip.clip.type.startsWith("image/")) {
+      return (
+        <div className="space-y-4">
+          <div className="relative">
+            <img
+              key={currentClip.clip.url}
+              src={currentClip.clip.url}
+              alt={currentClip.clip.name}
+              className="w-full rounded-lg object-contain max-h-[400px] bg-muted"
+            />
+            <div
+              className="absolute inset-0 bg-black/20 rounded-lg flex items-center justify-center opacity-0 hover:opacity-100 transition-opacity"
+              onClick={togglePlayPause}
+            >
+              <Button
+                size="lg"
+                variant="secondary"
+                className="rounded-full w-16 h-16 pointer-events-none"
+              >
+                {isPlaying ? (
+                  <Pause className="w-6 h-6" />
+                ) : (
+                  <Play className="w-6 h-6" />
+                )}
+              </Button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    // --- Unsupported Clip ---
     return (
       <div className="flex flex-col items-center justify-center h-64 text-muted-foreground">
         <Play className="w-12 h-12 mb-4 opacity-50" />
@@ -428,7 +518,7 @@ export default function MasterPreviewPlayer({
 
           <div className="flex-1" />
 
-          <Button
+          {/* <Button
             variant="outline"
             size="sm"
             onClick={changePlaybackRate}
@@ -436,7 +526,7 @@ export default function MasterPreviewPlayer({
             className="shrink-0"
           >
             {playbackRate}x
-          </Button>
+          </Button> */}
 
           <Button
             variant="outline"
@@ -452,7 +542,7 @@ export default function MasterPreviewPlayer({
           </Button>
 
           {/* Volume Slider Group (FIX: Added w-24 and shrink-0) */}
-          <div className="flex items-center gap-2 w-24 shrink-0">
+          {/* <div className="flex items-center gap-2 w-24 shrink-0">
             <Volume2 className="w-4 h-4" />
             <input
               type="range"
@@ -463,7 +553,7 @@ export default function MasterPreviewPlayer({
               onChange={handleVolumeChange}
               className="flex-1"
             />
-          </div>
+          </div> */}
 
           <Button variant="outline" size="sm" className="shrink-0">
             <Maximize className="w-4 h-4" />

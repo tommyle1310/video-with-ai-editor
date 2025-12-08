@@ -37,26 +37,25 @@ export default function UploadPanel({ onUpload }: UploadPanelProps) {
   };
 
   return (
-    <Card className="w-full">
-      <CardContent className="p-6">
+    <Card className="">
+      <CardContent className="px-0">
         <div className="space-y-4">
-          <div className="">
+          <div className="px-4">
             <h3 className="text-lg font-semibold mb-2">Upload Files</h3>
             <p className="text-sm text-muted-foreground mb-4">
               Select individual files or entire folders to upload
             </p>
           </div>
 
-          <div className="flex gap-3 justify-center">
-            {/* 单文件上传 */}
+          <div className="flex gap-3 justify-center px-4">
             <div className="flex flex-col items-center space-y-2">
               <Button
                 variant="outline"
                 onClick={triggerFileUpload}
-                className="w-full"
+                className="w-full flex-1"
               >
                 <File className="w-4 h-4 mr-2" />
-                Select Files
+                {/* Select Files */}
               </Button>
               <input
                 ref={fileInputRef}
@@ -68,15 +67,14 @@ export default function UploadPanel({ onUpload }: UploadPanelProps) {
               />
             </div>
 
-            {/* 文件夹上传 */}
             <div className="flex flex-col items-center space-y-2">
               <Button
                 variant="outline"
                 onClick={triggerFolderUpload}
-                className="w-full"
+                className="w-full flex-1"
               >
                 <FolderOpen className="w-4 h-4 mr-2" />
-                Select Folder
+                {/* Select Folder */}
               </Button>
               <input
                 ref={folderInputRef}
@@ -89,8 +87,7 @@ export default function UploadPanel({ onUpload }: UploadPanelProps) {
             </div>
           </div>
 
-          {/* 拖拽区域 */}
-          <div className="border-2 border-dashed border-muted-foreground/25 rounded-lg p-8 text-center hover:border-muted-foreground/50 transition-colors">
+          <div className="border-2 border-dashed border-muted-foreground/25 rounded-lg mx-4 text-center hover:border-muted-foreground/50 transition-colors">
             <Upload className="w-8 h-8 mx-auto mb-2 text-muted-foreground" />
             <p className="text-sm text-muted-foreground">Or drag files here</p>
             <p className="text-xs text-muted-foreground mt-1">

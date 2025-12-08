@@ -62,6 +62,10 @@ export default function TimelineEditor({
   const [holdingClips, setHoldingClips] = useState<{
     [clipId: string]: boolean;
   }>({});
+  const [touchDragIndex, setTouchDragIndex] = useState<number | null>(null);
+  const [touchDragOverIndex, setTouchDragOverIndex] = useState<number | null>(
+    null
+  );
 
   const [localClips, setLocalClips] = useState(clips);
 
@@ -94,7 +98,7 @@ export default function TimelineEditor({
     setThumbnails((prev) => ({ ...prev, [clipId]: thumbnail }));
   };
 
-  // Generate thumbnails for videos
+  // Generate thumbnails for videos and images
   useEffect(() => {
     localClips.forEach((clip) => {
       if (clip.type.startsWith("video/") && clip.url && !thumbnails[clip.id]) {
@@ -108,6 +112,35 @@ export default function TimelineEditor({
         });
 
         videoRefs.current[clip.id] = video;
+      } else if (
+        clip.type.startsWith("image/") &&
+        clip.url &&
+        !thumbnails[clip.id]
+      ) {
+        // For images, load and create thumbnail
+        const img = document.createElement("img");
+        img.crossOrigin = "anonymous";
+        img.onload = () => {
+          const canvas = document.createElement("canvas");
+          const ctx = canvas.getContext("2d");
+          if (!ctx) return;
+
+          canvas.width = 120;
+          canvas.height = 68;
+
+          // Calculate aspect ratio fit
+          const scale = Math.min(
+            canvas.width / img.width,
+            canvas.height / img.height
+          );
+          const x = (canvas.width - img.width * scale) / 2;
+          const y = (canvas.height - img.height * scale) / 2;
+
+          ctx.drawImage(img, x, y, img.width * scale, img.height * scale);
+          const thumbnail = canvas.toDataURL("image/jpeg", 0.8);
+          setThumbnails((prev) => ({ ...prev, [clip.id]: thumbnail }));
+        };
+        img.src = clip.url;
       }
     });
   }, [localClips, thumbnails]);
@@ -119,8 +152,12 @@ export default function TimelineEditor({
   };
 
   const getClipDuration = (clip: ClipItem) => {
+    // Return actual duration if set, otherwise default based on type
+    if (clip.duration !== undefined && clip.duration > 0) {
+      return clip.duration;
+    }
     if (clip.type.startsWith("image/")) return 5;
-    return clip.duration ?? 1;
+    return 1;
   };
 
   const getTotalDuration = () => {
@@ -346,7 +383,7 @@ export default function TimelineEditor({
                         marginLeft: index > 0 ? "2px" : "0",
                       }}
                     >
-                      {clip.type.startsWith("video/") && thumbnails[clip.id] ? (
+                      {thumbnails[clip.id] ? (
                         <img
                           src={thumbnails[clip.id]}
                           alt={clip.name}
@@ -389,46 +426,155 @@ export default function TimelineEditor({
                       >
                         <ContextMenuTrigger asChild>
                           <div
-                            className={`shrink-0 h-18 border rounded flex items-center justify-center relative ${
-                              dragOverIndex === index ? "opacity-50" : ""
-                            } ${isHolding ? "bg-gray-300/50" : ""}`}
+                            data-clip-index={index}
+                            className={`shrink-0 h-18 border rounded flex items-center justify-center relative transition-all ${
+                              dragOverIndex === index ||
+                              touchDragOverIndex === index
+                                ? "opacity-50 scale-95"
+                                : ""
+                            } ${
+                              isHolding || touchDragIndex === index
+                                ? "bg-gray-300/50"
+                                : ""
+                            } ${
+                              touchDragIndex === index ? "shadow-lg z-20" : ""
+                            }`}
                             style={{
                               width: `${getClipProportionalWidth(clip)}px`,
                               marginLeft: index > 0 ? "2px" : "0",
                             }}
-                            draggable
+                            draggable={
+                              !holdingClips[clip.id] && touchDragIndex === null
+                            }
                             onDragStart={(e) => handleDragStart(e, index)}
                             onDragOver={(e) => handleDragOver(e, index)}
                             onDragLeave={handleDragLeave}
                             onDrop={(e) => handleDrop(e, index)}
                             onDragEnd={handleDragEnd}
-                            onContextMenu={(e) => e.preventDefault()}
+                            onContextMenu={(e) => {
+                              if ("ontouchstart" in window) e.preventDefault(); // only block on touch devices
+                            }}
                             onTouchStart={(e) => {
+                              const el = e.currentTarget;
+                              const touch = e.touches[0];
+                              el.dataset.startX = touch.clientX.toString();
+                              el.dataset.startY = touch.clientY.toString();
+                              el.dataset.hasMoved = "false";
                               setHoldingClips((prev) => ({
                                 ...prev,
                                 [clip.id]: true,
                               }));
-                              const el = e.currentTarget;
+
                               const timer = setTimeout(() => {
+                                // Long press detected - start drag mode
+                                if (el.dataset.hasMoved === "false") {
+                                  setTouchDragIndex(index);
+                                  el.style.opacity = "0.5";
+                                  // Trigger haptic feedback if available
+                                  if (navigator.vibrate) {
+                                    navigator.vibrate(50);
+                                  }
+                                }
+                              }, 500);
+                              (el as any)._longPressTimer = timer;
+                            }}
+                            onTouchMove={(e) => {
+                              const el = e.currentTarget;
+                              const touch = e.touches[0];
+                              const startX = parseFloat(
+                                el.dataset.startX || "0"
+                              );
+                              const startY = parseFloat(
+                                el.dataset.startY || "0"
+                              );
+                              const deltaX = Math.abs(touch.clientX - startX);
+                              const deltaY = Math.abs(touch.clientY - startY);
+
+                              // Detect if user has moved their finger
+                              if (deltaX > 10 || deltaY > 10) {
+                                el.dataset.hasMoved = "true";
+                              }
+
+                              // If in drag mode
+                              if (touchDragIndex === index) {
+                                e.preventDefault();
+
+                                // Find which clip is under the touch point
+                                const elements = document.elementsFromPoint(
+                                  touch.clientX,
+                                  touch.clientY
+                                );
+
+                                // Find the clip element
+                                for (const element of elements) {
+                                  const clipEl =
+                                    element.closest("[data-clip-index]");
+                                  if (clipEl) {
+                                    const overIndex = parseInt(
+                                      clipEl.getAttribute("data-clip-index") ||
+                                        "-1"
+                                    );
+                                    if (
+                                      overIndex !== -1 &&
+                                      overIndex !== touchDragIndex
+                                    ) {
+                                      setTouchDragOverIndex(overIndex);
+                                    }
+                                    break;
+                                  }
+                                }
+                              } else if (deltaX > 10) {
+                                // Cancel long press if moved before timer
+                                clearTimeout((el as any)._longPressTimer);
+                                setHoldingClips((prev) => ({
+                                  ...prev,
+                                  [clip.id]: false,
+                                }));
+                              }
+                            }}
+                            onTouchEnd={(e) => {
+                              const el = e.currentTarget;
+                              clearTimeout((el as any)._longPressTimer);
+
+                              // If was in drag mode, perform the drop
+                              if (
+                                touchDragIndex === index &&
+                                touchDragOverIndex !== null
+                              ) {
+                                const reordered = [...localClips];
+                                const [removed] = reordered.splice(
+                                  touchDragIndex,
+                                  1
+                                );
+                                reordered.splice(
+                                  touchDragOverIndex,
+                                  0,
+                                  removed
+                                );
+                                setLocalClips(reordered);
+                                onReorder &&
+                                  onReorder(touchDragIndex, touchDragOverIndex);
+
+                                // Haptic feedback for successful drop
+                                if (navigator.vibrate) {
+                                  navigator.vibrate([30, 10, 30]);
+                                }
+                              } else if (
+                                el.dataset.hasMoved === "false" &&
+                                touchDragIndex !== index
+                              ) {
+                                // Short tap - open context menu
                                 el.dispatchEvent(
                                   new MouseEvent("contextmenu", {
                                     bubbles: true,
                                   })
                                 );
-                              }, 1000);
-                              (el as any)._longPressTimer = timer;
-                            }}
-                            onTouchEnd={(e) => {
-                              const el = e.currentTarget;
-                              clearTimeout((el as any)._longPressTimer);
-                              setHoldingClips((prev) => ({
-                                ...prev,
-                                [clip.id]: false,
-                              }));
-                            }}
-                            onTouchMove={(e) => {
-                              const el = e.currentTarget;
-                              clearTimeout((el as any)._longPressTimer);
+                              }
+
+                              // Reset states
+                              el.style.opacity = "1";
+                              setTouchDragIndex(null);
+                              setTouchDragOverIndex(null);
                               setHoldingClips((prev) => ({
                                 ...prev,
                                 [clip.id]: false,

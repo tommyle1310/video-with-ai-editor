@@ -5,6 +5,12 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/textarea";
 import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
   Zap,
   Loader2,
   CheckCircle,
@@ -30,6 +36,7 @@ export default function AIProcessButton({ sequence }: AIProcessButtonProps) {
   });
   const [prompt, setPrompt] = useState<string>("");
   const [showPrompt, setShowPrompt] = useState<boolean>(false);
+  const [dialogOpen, setDialogOpen] = useState<boolean>(false);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   const handlePromptChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
@@ -125,6 +132,7 @@ export default function AIProcessButton({ sequence }: AIProcessButtonProps) {
         setProcessStatus({ status: "idle" });
         setShowPrompt(false);
         setPrompt("");
+        setDialogOpen(false);
       }, 3000);
     } catch (error) {
       console.error("AI处理失败:", error);
@@ -179,8 +187,8 @@ export default function AIProcessButton({ sequence }: AIProcessButtonProps) {
     }
   };
 
-  return (
-    <Card className="w-full max-w-md flex-1  h-[380px]">
+  const renderContent = () => (
+    <>
       <CardContent className="p-4">
         <div className="space-y-3">
           <div className="text-center">
@@ -255,7 +263,10 @@ export default function AIProcessButton({ sequence }: AIProcessButtonProps) {
 
             {showPrompt && (
               <Button
-                onClick={() => setShowPrompt(false)}
+                onClick={() => {
+                  setShowPrompt(false);
+                  setDialogOpen(false);
+                }}
                 variant="outline"
                 className="w-full"
                 size="sm"
@@ -293,6 +304,35 @@ export default function AIProcessButton({ sequence }: AIProcessButtonProps) {
           </div>
         </div>
       </CardContent>
-    </Card>
+    </>
+  );
+
+  return (
+    <>
+      {/* Desktop Card View */}
+      <Card className="w-full max-w-md flex-1 h-[380px] hidden lg:block">
+        {renderContent()}
+      </Card>
+
+      {/* Mobile FAB */}
+      <div className="lg:hidden">
+        <Button
+          onClick={() => setDialogOpen(true)}
+          size="lg"
+          className="fixed bottom-6 right-6 h-14 w-14 rounded-full shadow-lg z-50"
+        >
+          <Zap className="w-6 h-6" />
+        </Button>
+
+        <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+          <DialogContent className="sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle>AI Processing</DialogTitle>
+            </DialogHeader>
+            <Card className="border-0 shadow-none">{renderContent()}</Card>
+          </DialogContent>
+        </Dialog>
+      </div>
+    </>
   );
 }
